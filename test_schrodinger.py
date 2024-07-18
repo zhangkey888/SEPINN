@@ -1,0 +1,232 @@
+#!-*- coding:utf-8 -*-
+
+import os
+import torch
+import argparse
+import numpy as np
+import matplotlib.pyplot as plt
+
+from equations.LSE import LSE
+from equations.NLSE import NLSE
+from models.continuous_time import Standard, WKB, WKB_N
+from solvers.pinn.loss import ContTimePinnLoss
+from solvers.pinn.trainer import PINN
+
+def visualize(uh: np.ndarray, x0: float=0, x1: float=1, T: float=1, save_fname: str="test.png"):
+
+    xn, tn = uh.shape
+    dx = (x1 - x0) / xn
+    dt = T / tn
+
+    x, t = np.mgrid[x0:x1:dx, 0:T:dt]
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    map = ax.pcolor(t.transpose(), x.transpose(), uh.transpose(), cmap="RdBu")
+    fig.colorbar(map, ax=ax)
+    ax.set_xlabel("Time", fontdict={"size": 16})
+    ax.set_ylabel("Space", fontdict={"size": 16})
+
+    fig.savefig(save_fname, dpi=100)
+
+    plt.clf(); plt.cla(); plt.close()
+
+def visualize_mass(u: np.ndarray, T: float=1, x0: float=0, x1: float=1, save_fname: str="test.png"):
+
+    u = u.transpose(1, 0, 2)
+    mass = np.square(u).sum(2).mean(1) * (x1 - x0)
+
+    fig, ax = plt.subplots()
+    fig.set_tight_layout(True)
+
+    t = np.linspace(0, T, num=u.shape[0])
+    ax.plot(t, mass)
+    ax.set_xlabel("Time", fontdict={"size": 16})
+    ax.set_ylabel("Mass", fontdict={"size": 16})
+
+    fig.savefig(save_fname, dpi=100)
+
+    plt.clf(); plt.cla(); plt.close()
+
+def visualize_init(u: np.ndarray, x0: float=0, x1: float=1, save_fname: str="test.png"):
+
+    fig, ax = plt.subplots()
+
+    x = np.linspace(x0, x1, num=u.shape[0])
+    for d in range(u.shape[1]):
+        ax.plot(x, u[:, d])
+
+    fig.savefig(save_fname, dpi=100)
+
+    plt.clf(); plt.cla(); plt.close()
+
+def visualize_loss_curves(loss: np.ndarray, save_fname: str="test.png", if_log: bool=False):
+    
+    fig, ax = plt.subplots()
+    fig.set_tight_layout(True)
+
+    x = np.arange(len(loss))
+    ax.plot(x, loss)
+    if if_log:
+        ax.set_yscale("log")
+    ax.set_xlabel("Step", fontdict={"size": 16})
+    ax.set_ylabel("Loss", fontdict={"size": 16})
+
+    fig.savefig(save_fname, dpi=100)
+
+    plt.clf(); plt.cla(); plt.close()
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument("--eq", type=str, default="LSE")
+    parser.add_argument("--eps", type=float, default=1.0)
+    parser.add_argument("--model", type=str, default="standard", choices=["standard", "wkb", "wkb-n"])
+    parser.add_argument("--loss", type=str, default="cont-time-pinn", choices=["cont-time-pinn"])
+    parser.add_argument("--T", type=float, default=1.57079633)
+    parser.add_argument("--dim_h", type=int, default=20)
+    parser.add_argument("--pde_bs", type=int, default=1000)
+    parser.add_argument("--bd_bs", type=int, default=50)
+    parser.add_argument("--init_bs", type=int, default=50)
+    parser.add_argument("--nIter", type=int, default=10000)
+    parser.add_argument("--cuda", action="store_true")
+    
+
+    args = parser.parse_args()
+
+    return args
+    
+def main():
+
+    args = parse_args()
+
+    # device
+    device = torch.device("cuda:0") if args.cuda else torch.device("cpu")
+
+    # hyper-paramters
+    eq_name = args.eq
+    epsilon = args.eps
+    model_name = args.model
+    loss_name = args.loss
+    T = args.T
+
+    # training related hyper-parameters
+    dim_h = args.dim_h
+    pde_bs = args.pde_bs
+    bd_bs = args.bd_bs
+    init_bs = args.init_bs
+    nIter = args.nIter
+
+    # loss records
+    loss_total_records = [None for _ in range(nIter)]
+    loss_pde_records = [None for _ in range(nIter)]
+    loss_boundary_records = [None for _ in range(nIter)]
+    loss_initial_records = [None for _ in range(nIter)]
+
+    log_dir = f"logs/{eq_name}-{T:.2e}-{epsilon:.2e}/{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}"
+
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir, exist_ok = True)
+
+    if eq_name == "LSE":
+        eqn = LSE(epsilon=epsilon, T=T)
+    elif eq_name == "NLSE":
+        eqn = NLSE(dim_hidden=dim_h, T=T)
+    else:
+        raise NotImplementedError
+    
+    if model_name == "standard":
+        model = Standard(dim_hidden=dim_h, x0=eqn.x0, x1=eqn.x1, T=T)
+    elif model_name == "wkb":
+        model = WKB(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
+    elif model_name == "wkb-n":
+        model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
+    model = model.to(device)
+
+    if loss_name == "cont-time-pinn":
+        loss_handler = ContTimePinnLoss(eqn=eqn, model=model)
+    else:
+        raise NotImplementedError
+    
+    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=1e-3, cuda=args.cuda)
+    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=1e-3, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
+
+    # for it in range(nIter):
+    #     loss = pinn_pt.pretrain(init_bs=init_bs)
+
+    #     if (it + 1) % 1000 == 0:
+    #         print(f"[pre it {it + 1:d}] init = {loss.item()}")
+
+    #         uh = pinn_pt.get_num_init_results(Qx=30)
+    #         visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
+
+    #     # if (it + 1) % 4000 == 0:
+    #     #     pinn_pt.opt.param_groups[0]['lr'] /= 4
+
+    if model_name == "wkb-n":
+
+        x = torch.linspace(eqn.x0, eqn.x1, steps=100).view(-1, 1)
+        u0 = eqn.exact_initial(x).to(device)
+        mass = model.calc_exact_mass(u0)
+        print(f"mass = {mass.item():.2f}")
+
+        model.mass = mass
+        model.normalize = True
+
+    for it in range(nIter):
+        loss_total, loss_pde, loss_bd, loss_init = pinn.get_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs)
+        pinn.train_step(loss_total)
+
+        loss_total_records[it] = loss_total.item()
+        loss_pde_records[it] = loss_pde.item()
+        loss_boundary_records[it] = loss_bd.item()
+        loss_initial_records[it] = loss_init.item()
+
+        if (it + 1) % 100 == 0:
+            print(f"[it {it + 1:d}] pde = {loss_pde.item()}, boundary = {loss_bd.item()}, init = {loss_init.item()}")
+
+            uh = pinn.get_num_init_results(Qx=30)
+            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
+
+            uh = pinn.get_num_results(Qx=100, Qt=100)
+            visualize(uh[:, :, 0], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ur.png"))
+            visualize(uh[:, :, 1], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ui.png"))
+            visualize(np.sqrt(np.square(uh).sum(2)), eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "density.png"))
+            visualize_mass(uh, pinn.T, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "mass.png"))
+
+        if (it + 1) % (nIter * 3 // 4) == 0:
+            pinn.opt.param_groups[0]['lr'] /= 4
+
+    # visualize loss curves
+    log_loss_dir = os.path.join(log_dir, "loss")
+    if not os.path.exists(log_loss_dir):
+        os.makedirs(log_loss_dir, exist_ok=True)
+
+    visualize_loss_curves(loss_total_records, save_fname=os.path.join(log_loss_dir, "total.png"), if_log=True)
+    visualize_loss_curves(loss_pde_records, save_fname=os.path.join(log_loss_dir, "pde.png"), if_log=True)
+    visualize_loss_curves(loss_boundary_records, save_fname=os.path.join(log_loss_dir, "boundary.png"), if_log=True)
+    visualize_loss_curves(loss_initial_records, save_fname=os.path.join(log_loss_dir, "initial.png"), if_log=True)
+
+    np.save(os.path.join(log_loss_dir, "total.npy"), np.array(loss_total_records))
+    np.save(os.path.join(log_loss_dir, "pde.npy"), np.array(loss_pde_records))
+    np.save(os.path.join(log_loss_dir, "boundary.npy"), np.array(loss_boundary_records))
+    np.save(os.path.join(log_loss_dir, "initial.npy"), np.array(loss_initial_records))
+
+    # LBFGS training
+    while pinn.lbfgs_step < pinn.lbfgs_total:
+        pinn.opt_lbfgs.step(pinn.lbfgs_closure)
+
+    uh = pinn.get_num_init_results(Qx=30)
+    visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
+
+    uh = pinn.get_num_results(Qx=100, Qt=100)
+    visualize(uh[:, :, 0], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ur.png"))
+    visualize(uh[:, :, 1], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ui.png"))
+    visualize(np.sqrt(np.square(uh).sum(2)), eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "density.png"))
+    visualize_mass(uh, pinn.T, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "mass.png"))
+
+    np.save(os.path.join(log_dir, "uh.npy"), uh)
+
+
+if __name__ == "__main__":
+    main()    
