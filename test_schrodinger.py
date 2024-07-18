@@ -151,17 +151,17 @@ def main():
     pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=1e-3, cuda=args.cuda)
     pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=1e-3, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
 
-    # for it in range(nIter):
-    #     loss = pinn_pt.pretrain(init_bs=init_bs)
+    for it in range(nIter // 5):
+        loss = pinn_pt.pretrain(init_bs=init_bs)
 
-    #     if (it + 1) % 1000 == 0:
-    #         print(f"[pre it {it + 1:d}] init = {loss.item()}")
+        if (it + 1) % 1000 == 0:
+            print(f"[pre it {it + 1:d}] init = {loss.item()}")
 
-    #         uh = pinn_pt.get_num_init_results(Qx=30)
-    #         visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
+            uh = pinn_pt.get_num_init_results(Qx=30)
+            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
 
-    #     # if (it + 1) % 4000 == 0:
-    #     #     pinn_pt.opt.param_groups[0]['lr'] /= 4
+        # if (it + 1) % 4000 == 0:
+        #     pinn_pt.opt.param_groups[0]['lr'] /= 4
 
     if model_name == "wkb-n":
 

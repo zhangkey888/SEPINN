@@ -45,8 +45,6 @@ class WKB(ModelBase):
         r = self.net(x, t)
         A = r[..., 0:1]
         P = r[..., 1:2]
-        A = torch.relu(A)
-        P = torch.tanh(P) * torch.pi
         ur = A * torch.cos(P / self.eps)
         ui = A * torch.sin(P / self.eps)
         u = torch.cat((ur, ui), dim=-1)
@@ -83,10 +81,11 @@ class WKB_N(ModelBase):
         t = 2 * t / self.T - 1
         
         # get outputs
-        u = self.net(x, t).view(t_size, sample_size, -1)
+        r = self.net(x, t)
+        A = r[..., 0:1].view(t_size, sample_size, -1)
 
         # calculate mass
-        mass = torch.square(u).sum(2).mean(1, keepdim=True) * (self.x1 - self.x0)
+        mass = torch.square(A).sum(2).mean(1, keepdim=True) * (self.x1 - self.x0)
 
         return mass
     
@@ -107,22 +106,17 @@ class WKB_N(ModelBase):
         x_ = 2 * (x - self.x0) / (self.x1 - self.x0) - 1
         t_ = 2 * t / self.T - 1
 
-        u = self.net(x_, t_)
-        # A = r[..., 0:1]
-        # P = r[..., 1:2]
+        r = self.net(x_, t_)
+        A = r[..., 0:1]
+        P = r[..., 1:2]
 
         if self.normalize:
             mass = self.calc_mass_by_t(t)
-            u = u / torch.sqrt(mass) * torch.sqrt(self.mass)
-        
-        # P = torch.sigmoid(P) * torch.pi
+            A = A / torch.sqrt(mass) * torch.sqrt(self.mass)
 
-        # ur = A.mul(torch.cos(P / self.eps))
-        # ui = A.mul(torch.sin(P / self.eps))
+        ur = A.mul(torch.cos(P / self.eps))
+        ui = A.mul(torch.sin(P / self.eps))
 
-        # u = torch.cat((ur, ui), dim=1)
-
-        # if self.normalize:
-        #     mass_ = self.calc_exact_mass(u)
+        u = torch.cat((ur, ui), dim=1)
 
         return u
