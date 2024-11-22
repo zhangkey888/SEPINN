@@ -118,6 +118,7 @@ def parse_args():
     parser.add_argument("--pde_bs", type=int, default=1000)
     parser.add_argument("--bd_bs", type=int, default=50)
     parser.add_argument("--init_bs", type=int, default=50)
+    parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--nIter", type=int, default=10000)
     parser.add_argument("--cuda", action="store_true")
     
@@ -163,10 +164,8 @@ def main():
         eqn = NLSE(dim_hidden=dim_h, T=T)
     else:
         raise NotImplementedError
-    
-    lr = 1e-2
 
-    log_dir = f"logs/{eqn.info}/{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}-lr={lr:.2e}"
+    log_dir = f"logs/{eqn.info}/{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}-lr={args.lr:.2e}"
 
     if not os.path.exists(log_dir):
         os.makedirs(log_dir, exist_ok = True)
@@ -189,8 +188,8 @@ def main():
     else:
         raise NotImplementedError
     
-    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=lr, cuda=args.cuda)
-    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=lr, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
+    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, cuda=args.cuda)
+    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
 
     for it in range(nIter // 5):
         loss = pinn_pt.pretrain(init_bs=init_bs)
@@ -214,9 +213,12 @@ def main():
         model.mass = mass
         model.normalize = True
 
+    grad = LossData()
+
     for it in range(nIter):
-        loss_total, loss_pde, loss_bd, loss_init = pinn.get_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs)
-        pinn.train_step(loss_total)
+        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs)
+
+        grad.add(torch.square(pinn.grad_out).mean().item())
 
         # loss_total_records[it] = loss_total.item()
         # loss_pde_records[it] = loss_pde.item()
@@ -243,6 +245,8 @@ def main():
             visualize_loss_curves(loss_pde_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "pde.png"), if_log=True)
             visualize_loss_curves(loss_boundary_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary.png"), if_log=True)
             visualize_loss_curves(loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial.png"), if_log=True)
+
+            visualize_loss_curves(grad, x1=nIter, save_fname=os.path.join(log_loss_dir, "grad.png"), if_log=True)
 
         if (it + 1) % (nIter * 3 // 4) == 0:
             pinn.opt.param_groups[0]['lr'] /= 4

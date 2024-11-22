@@ -24,7 +24,15 @@ class PINN(object):
 
         self.device = torch.device("cuda:0") if cuda else torch.device("cpu")
 
-    def get_loss(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
+        self.grad_out = None
+        self.model.register_full_backward_hook(self.hook)
+
+    def hook(self, module, grad_in, grad_out):
+        self.grad_out = grad_out[0]
+
+    def train_step(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
+
+        self.opt.zero_grad()
 
         # pde loss
         x = torch.rand(size=(inner_bs, 1)) * (self.eqn.x1 - self.eqn.x0) + self.eqn.x0
@@ -48,13 +56,10 @@ class PINN(object):
 
         loss_total = loss_pde + loss_bd + loss_init
 
-        return loss_total, loss_pde, loss_bd, loss_init
-
-    def train_step(self, loss):
-
-        self.opt.zero_grad()
-        loss.backward()
+        loss_total.backward()
         self.opt.step()
+
+        return loss_total, loss_pde, loss_bd, loss_init
         
     def lbfgs_closure(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
         self.opt_lbfgs.zero_grad()
