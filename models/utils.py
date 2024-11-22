@@ -37,8 +37,6 @@ class SimpleNet(nn.Module):
             nn.Linear(dim_in, dim_hidden), 
             nn.Tanh(),
             ResBlock(dim_hidden), 
-            ResBlock(dim_hidden), 
-            ResBlock(dim_hidden), 
             nn.Linear(dim_hidden, dim_out)
         )
 

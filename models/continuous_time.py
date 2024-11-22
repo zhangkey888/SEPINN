@@ -82,10 +82,10 @@ class WKB_N(ModelBase):
         
         # get outputs
         r = self.net(x, t)
-        A = r[..., 0:1].view(t_size, sample_size, -1)
+        # A = r[..., 0:1].view(t_size, sample_size, -1)
 
         # calculate mass
-        mass = torch.square(A).sum(2).mean(1, keepdim=True) * (self.x1 - self.x0)
+        mass = torch.square(r).view(t_size, sample_size, -1).sum(2).mean(1, keepdim=True) * (self.x1 - self.x0)
 
         return mass
     
@@ -107,16 +107,20 @@ class WKB_N(ModelBase):
         t_ = 2 * t / self.T - 1
 
         r = self.net(x_, t_)
-        A = r[..., 0:1]
-        P = r[..., 1:2]
+        # A = r[..., 0:1]
+        # P = r[..., 1:2]
 
         if self.normalize:
             mass = self.calc_mass_by_t(t)
-            A = A / torch.sqrt(mass) * torch.sqrt(self.mass)
+            # A = A / torch.sqrt(mass) * torch.sqrt(self.mass)
+            alpha = torch.sqrt(self.mass) / torch.sqrt(mass)
+        else:
+            alpha = 1.0
 
-        ur = A.mul(torch.cos(P / self.eps))
-        ui = A.mul(torch.sin(P / self.eps))
+        # ur = A.mul(torch.cos(P / self.eps))
+        # ui = A.mul(torch.sin(P / self.eps))
 
-        u = torch.cat((ur, ui), dim=1)
+        # u = torch.cat((ur, ui), dim=1)
+        u = r * alpha
 
         return u

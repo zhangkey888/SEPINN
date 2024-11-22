@@ -9,6 +9,10 @@ from models.utils import derivative
 class NLSE(Equation):
     def __init__(self, x0: float=-5, x1: float=5, T: float=1.0, dim_hidden: int=10, name="NLSE") -> None:
         super(NLSE, self).__init__(x0=x0, x1=x1, T=T, name=name)
+
+        self.e = 2.0
+
+        self.info = f"{name}_x0={self.x0:.2f}_x1={self.x1:.2f}_T={self.T:.2f}_e={self.e:.2f}"
     
     def exact_initial(self, x: torch.Tensor):
         
@@ -85,8 +89,8 @@ class NLSE(Equation):
         p_ur_xx = derivative(p_ur_x, x)
         p_ui_xx = derivative(p_ui_x, x)
 
-        fr = -p_ui_t + 0.5 * p_ur_xx + (torch.square(ur) + torch.square(ui)) * ur
-        fi = p_ur_t + 0.5 * p_ui_xx + (torch.square(ur) + torch.square(ui)) * ui
+        fr = -p_ui_t + 0.5 * p_ur_xx + self.e * (torch.square(ur) + torch.square(ui)) * ur
+        fi = p_ur_t + 0.5 * p_ui_xx + self.e * (torch.square(ur) + torch.square(ui)) * ui
 
         f = torch.cat((fr, fi), dim=1)
 

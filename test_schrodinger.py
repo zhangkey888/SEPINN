@@ -5,6 +5,7 @@ import torch
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
+import time
 
 from equations.LSE import LSE
 from equations.NLSE import NLSE
@@ -60,17 +61,46 @@ def visualize_init(u: np.ndarray, x0: float=0, x1: float=1, save_fname: str="tes
 
     plt.clf(); plt.cla(); plt.close()
 
-def visualize_loss_curves(loss: np.ndarray, save_fname: str="test.png", if_log: bool=False):
+class LossData(object):
+    def __init__(self, a=0.9):
+        self.a = a
+        self.val = list()
+        self.ema = list()
+        self.cnt: int = 0
+
+    def add(self, v):
+        self.val.append(v)
+        if self.cnt > 0:
+            v0 = self.ema[-1]
+        else:
+            v0 = v
+        self.ema.append(self.a * v0 + (1 - self.a) * v)
+        self.cnt += 1
+
+    def get_latest_value(self):
+        if self.cnt > 0:
+            return self.ema[-1]
+        else:
+            return 0
+
+    def __len__(self):
+        return self.cnt
+
+def visualize_loss_curves(loss: LossData, x1: int=10000, save_fname: str="test.png", if_log: bool=False):
     
     fig, ax = plt.subplots()
     fig.set_tight_layout(True)
 
-    x = np.arange(len(loss))
-    ax.plot(x, loss)
+    x = np.arange(len(loss)) + 1
+    x1 = min(x1, 1.05 * len(loss))
+    ax.plot(x, loss.val, alpha=0.3)
+    ax.plot(x, loss.ema, lw=2)
     if if_log:
         ax.set_yscale("log")
     ax.set_xlabel("Step", fontdict={"size": 16})
     ax.set_ylabel("Loss", fontdict={"size": 16})
+    ax.set_xlim(left=0, right=x1)
+    ax.grid(True)
 
     fig.savefig(save_fname, dpi=100)
 
@@ -118,15 +148,14 @@ def main():
     nIter = args.nIter
 
     # loss records
-    loss_total_records = [None for _ in range(nIter)]
-    loss_pde_records = [None for _ in range(nIter)]
-    loss_boundary_records = [None for _ in range(nIter)]
-    loss_initial_records = [None for _ in range(nIter)]
-
-    log_dir = f"logs/{eq_name}-{T:.2e}-{epsilon:.2e}/{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}"
-
-    if not os.path.exists(log_dir):
-        os.makedirs(log_dir, exist_ok = True)
+    # loss_total_records = [None for _ in range(nIter)]
+    # loss_pde_records = [None for _ in range(nIter)]
+    # loss_boundary_records = [None for _ in range(nIter)]
+    # loss_initial_records = [None for _ in range(nIter)]
+    loss_total_records = LossData()
+    loss_pde_records = LossData()
+    loss_boundary_records = LossData()
+    loss_initial_records = LossData()
 
     if eq_name == "LSE":
         eqn = LSE(epsilon=epsilon, T=T)
@@ -134,6 +163,18 @@ def main():
         eqn = NLSE(dim_hidden=dim_h, T=T)
     else:
         raise NotImplementedError
+    
+    lr = 1e-2
+
+    log_dir = f"logs/{eqn.info}/{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}-lr={lr:.2e}"
+
+    if not os.path.exists(log_dir):
+        os.makedirs(log_dir, exist_ok = True)
+
+    # visualize loss curves
+    log_loss_dir = os.path.join(log_dir, "loss")
+    if not os.path.exists(log_loss_dir):
+        os.makedirs(log_loss_dir, exist_ok=True)
     
     if model_name == "standard":
         model = Standard(dim_hidden=dim_h, x0=eqn.x0, x1=eqn.x1, T=T)
@@ -148,8 +189,8 @@ def main():
     else:
         raise NotImplementedError
     
-    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=1e-3, cuda=args.cuda)
-    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=1e-3, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
+    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=lr, cuda=args.cuda)
+    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=lr, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
 
     for it in range(nIter // 5):
         loss = pinn_pt.pretrain(init_bs=init_bs)
@@ -177,10 +218,14 @@ def main():
         loss_total, loss_pde, loss_bd, loss_init = pinn.get_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs)
         pinn.train_step(loss_total)
 
-        loss_total_records[it] = loss_total.item()
-        loss_pde_records[it] = loss_pde.item()
-        loss_boundary_records[it] = loss_bd.item()
-        loss_initial_records[it] = loss_init.item()
+        # loss_total_records[it] = loss_total.item()
+        # loss_pde_records[it] = loss_pde.item()
+        # loss_boundary_records[it] = loss_bd.item()
+        # loss_initial_records[it] = loss_init.item()
+        loss_total_records.add(loss_total.item())
+        loss_pde_records.add(loss_pde.item())
+        loss_boundary_records.add(loss_bd.item())
+        loss_initial_records.add(loss_init.item())
 
         if (it + 1) % 100 == 0:
             print(f"[it {it + 1:d}] pde = {loss_pde.item()}, boundary = {loss_bd.item()}, init = {loss_init.item()}")
@@ -194,18 +239,13 @@ def main():
             visualize(np.sqrt(np.square(uh).sum(2)), eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "density.png"))
             visualize_mass(uh, pinn.T, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "mass.png"))
 
+            visualize_loss_curves(loss_total_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "total.png"), if_log=True)
+            visualize_loss_curves(loss_pde_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "pde.png"), if_log=True)
+            visualize_loss_curves(loss_boundary_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary.png"), if_log=True)
+            visualize_loss_curves(loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial.png"), if_log=True)
+
         if (it + 1) % (nIter * 3 // 4) == 0:
             pinn.opt.param_groups[0]['lr'] /= 4
-
-    # visualize loss curves
-    log_loss_dir = os.path.join(log_dir, "loss")
-    if not os.path.exists(log_loss_dir):
-        os.makedirs(log_loss_dir, exist_ok=True)
-
-    visualize_loss_curves(loss_total_records, save_fname=os.path.join(log_loss_dir, "total.png"), if_log=True)
-    visualize_loss_curves(loss_pde_records, save_fname=os.path.join(log_loss_dir, "pde.png"), if_log=True)
-    visualize_loss_curves(loss_boundary_records, save_fname=os.path.join(log_loss_dir, "boundary.png"), if_log=True)
-    visualize_loss_curves(loss_initial_records, save_fname=os.path.join(log_loss_dir, "initial.png"), if_log=True)
 
     np.save(os.path.join(log_loss_dir, "total.npy"), np.array(loss_total_records))
     np.save(os.path.join(log_loss_dir, "pde.npy"), np.array(loss_pde_records))
