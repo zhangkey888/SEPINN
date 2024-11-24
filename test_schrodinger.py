@@ -9,7 +9,7 @@ import time
 
 from equations.LSE import LSE
 from equations.NLSE import NLSE
-from models.continuous_time import Standard, WKB, WKB_N
+from models.continuous_time import Standard, WKB, WKB_N, Standard_N
 from solvers.pinn.loss import ContTimePinnLoss
 from solvers.pinn.trainer import PINN
 
@@ -111,7 +111,7 @@ def parse_args():
 
     parser.add_argument("--eq", type=str, default="LSE")
     parser.add_argument("--eps", type=float, default=1.0)
-    parser.add_argument("--model", type=str, default="standard", choices=["standard", "wkb", "wkb-n"])
+    parser.add_argument("--model", type=str, default="standard", choices=["standard", "wkb", "wkb-n", "standard-n"])
     parser.add_argument("--loss", type=str, default="cont-time-pinn", choices=["cont-time-pinn"])
     parser.add_argument("--T", type=float, default=1.57079633)
     parser.add_argument("--dim_h", type=int, default=20)
@@ -182,6 +182,8 @@ def main():
         model = WKB(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
     elif model_name == "wkb-n":
         model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian)
+    elif model_name == "standard-n":
+        model = Standard_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian)
     model = model.to(device)
 
     if loss_name == "cont-time-pinn":
@@ -204,7 +206,7 @@ def main():
         # if (it + 1) % 4000 == 0:
         #     pinn_pt.opt.param_groups[0]['lr'] /= 4
 
-    if model_name == "wkb-n":
+    if model_name in ["wkb-n", "standard-n"]:
 
         x = torch.linspace(eqn.x0, eqn.x1, steps=100).view(-1, 1)
         u0 = eqn.exact_initial(x).to(device)
@@ -217,6 +219,8 @@ def main():
     grad = LossData()
 
     for it in range(nIter):
+        t0 = time.time()
+
         loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
         grad.add(torch.square(pinn.grad_out).mean().item())
@@ -230,8 +234,9 @@ def main():
         loss_boundary_records.add(loss_bd.item())
         loss_initial_records.add(loss_init.item())
 
-        if (it + 1) % 1 == 0:
-            print(f"[it {it + 1:d}] pde = {loss_pde.item()}, boundary = {loss_bd.item()}, init = {loss_init.item()}")
+        if (it + 1) % 100 == 0:
+            t1 = time.time()
+            print(f"[it {it + 1:d}: {t1 - t0:.2f}] pde = {loss_pde_records.get_latest_value()}, boundary = {loss_boundary_records.get_latest_value()}, init = {loss_initial_records.get_latest_value()}")
 
             uh = pinn.get_num_init_results(Qx=30)
             visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
@@ -248,6 +253,8 @@ def main():
             visualize_loss_curves(loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial.png"), if_log=True)
 
             visualize_loss_curves(grad, x1=nIter, save_fname=os.path.join(log_loss_dir, "grad.png"), if_log=True)
+
+            t0 = time.time()
 
         if (it + 1) % (nIter * 3 // 4) == 0:
             pinn.opt.param_groups[0]['lr'] /= 4

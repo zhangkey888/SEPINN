@@ -12,7 +12,7 @@ class LSE(Equation):
 
         self.epsilon = epsilon
 
-        self.info = f"{name}_x0={self.x0:.2f}_x1={self.x1:.2f}_T={self.T:.2f}_eps={self.epsilon:.2f}"
+        self.info = f"{name}_x0={self.x0:.2f}_x1={self.x1:.2f}_T={self.T:.2f}_eps={self.epsilon:.2e}"
 
     def n0(self, x):
         return torch.exp(-25 * torch.square(x - 0.5))
