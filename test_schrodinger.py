@@ -217,9 +217,9 @@ def main():
         model.normalize = True
 
     grad = LossData()
+    t0 = time.time()
 
     for it in range(nIter):
-        t0 = time.time()
 
         loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 

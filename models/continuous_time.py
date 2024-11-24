@@ -86,7 +86,7 @@ class WKB_N(ModelBase):
         t = t.view(-1, 1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
         x = x.view(1, -1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
 
-        u = self.forward(x, t, normalize=False)
+        u = self.forward(x, t, normalize=False).view(t_size, sample_size, -1)
         hamiltonian = hamiltonian_fn(u)
 
         return hamiltonian
@@ -156,7 +156,7 @@ class Standard_N(ModelBase):
         t = t.view(-1, 1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
         x = x.view(1, -1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
 
-        u = self.forward(x, t, normalize=False)
+        u = self.forward(x, t, normalize=False).view(t_size, sample_size, -1)
         hamiltonian = hamiltonian_fn(u)
 
         return hamiltonian
