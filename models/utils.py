@@ -42,7 +42,7 @@ class SimpleNet(nn.Module):
 
     def forward(self, x, t):
 
-        xt = torch.cat((x, t), dim=1)
+        xt = torch.cat((x, t), dim=-1)
         u = self.net(xt)
 
         return u

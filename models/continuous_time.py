@@ -52,7 +52,7 @@ class WKB(ModelBase):
         return u
     
 class WKB_N(ModelBase):
-    def __init__(self, dim_in: int=2, dim_hidden: int=10, dim_out: int=2, epsilon: float=1.0, x0: float=0.0, x1: float=1.0, T: float=1.0) -> None:
+    def __init__(self, dim_in: int=2, dim_hidden: int=10, dim_out: int=2, epsilon: float=1.0, x0: float=0.0, x1: float=1.0, T: float=1.0, hamiltonian_fn=None) -> None:
         super(WKB_N, self).__init__(dim_in, dim_hidden, dim_out, x0, x1, T)
 
         self.eps = epsilon
@@ -60,60 +60,62 @@ class WKB_N(ModelBase):
         self.net = SimpleNet(dim_in=dim_in, dim_hidden=dim_hidden, dim_out=dim_out)
 
         self.normalize = False
-        self.mass = None
-
-    def calc_exact_mass(self, u: torch.Tensor):
-        mass = torch.square(u).sum(1).mean() * (self.x1 - self.x0)
-        return mass
+        self.hamiltonian = None
+        self.hamiltonian_fn = hamiltonian_fn
     
-    def calc_mass_by_t(self, t, sample_size: int=100):
+    def calc_hamiltonian_by_t(self, t: torch.Tensor, hamiltonian_fn, sample_size: int=100):
         """
         every element of t must equal
         """
         # generate data
+        t = t.view(-1, 1)
         t_size = t.size(0)
-        x = torch.linspace(self.x0, self.x1, sample_size).to(t.device)
-        x = x.view(1, -1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
-        t = t.view(-1, 1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
+        x = torch.linspace(self.x0, self.x1, sample_size).to(t.device).view(-1, 1)
 
-        # normalize inputs
-        x = 2 * (x - self.x0) / (self.x1 - self.x0) - 1
-        t = 2 * t / self.T - 1
-        
-        # get outputs
-        r = self.net(x, t)
-        # A = r[..., 0:1].view(t_size, sample_size, -1)
+        hamiltonian = [None for _ in range(t_size)]
 
-        # calculate mass
-        mass = torch.square(r).view(t_size, sample_size, -1).sum(2).mean(1, keepdim=True) * (self.x1 - self.x0)
+        for i in range(t_size):
+            t_ = t[i:i+1, :].expand_as(x)
+            u = self.forward(x, t_, normalize=False)
 
-        return mass
+            # calculate hamiltonian
+            hamiltonian[i] = hamiltonian_fn(u)
+
+        hamiltonian = torch.stack(hamiltonian, dim=0)
+
+        return hamiltonian
     
-    def calc_mass(self, t, sample_size: int=200):
+    def calc_hamiltonian(self, t, sample_size: int=200):
         """
         every element of t must equal
         """
         if not self.normalize:
-            mass = self.calc_mass_by_t(t, sample_size)
+            hamiltonian = self.calc_hamiltonian_by_t(t, self.hamiltonian_fn, sample_size)
         else:
-            mass = self.mass
+            hamiltonian = self.hamiltonian
 
-        return mass
+        return hamiltonian
 
-    def forward(self, x, t):
+    def forward(self, x: torch.Tensor, t: torch.Tensor, normalize: bool=None):
 
         # normalize inputs
         x_ = 2 * (x - self.x0) / (self.x1 - self.x0) - 1
         t_ = 2 * t / self.T - 1
 
+        if (t_.size(0) == 1):
+            t_ = t_.expand_as(x_)
+
         r = self.net(x_, t_)
         # A = r[..., 0:1]
         # P = r[..., 1:2]
 
-        if self.normalize:
-            mass = self.calc_mass_by_t(t)
+        if normalize is None:
+            normalize = self.normalize
+
+        if normalize:
+            hamiltonian = self.calc_hamiltonian_by_t(t, hamiltonian_fn=self.hamiltonian_fn)
             # A = A / torch.sqrt(mass) * torch.sqrt(self.mass)
-            alpha = torch.sqrt(self.mass) / torch.sqrt(mass)
+            alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
         else:
             alpha = 1.0
 

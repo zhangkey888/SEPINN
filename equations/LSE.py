@@ -109,6 +109,17 @@ class LSE(Equation):
         f = torch.cat((fr, fi), dim=-1)
 
         return f
+    
+    def calc_hamiltonian(self, u: torch.Tensor, htype="mass") -> torch.Tensor:
+
+        hamiltonian = None
+
+        if htype == "mass":
+            hamiltonian = torch.square(u).sum(-1).mean(-1, keepdim=True) * (self.x1 - self.x0)
+        else:
+            raise NotImplementedError
+        
+        return hamiltonian
 
 class LSE3(Equation):
     def __init__(self, x0: float=0, x1: float=1, T: float=1.0, epsilon: float=1, name="LSE") -> None:

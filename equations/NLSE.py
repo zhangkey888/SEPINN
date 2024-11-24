@@ -95,3 +95,14 @@ class NLSE(Equation):
         f = torch.cat((fr, fi), dim=1)
 
         return f
+    
+    def calc_hamiltonian(self, u: torch.Tensor, htype="mass") -> torch.Tensor:
+
+        hamiltonian = None
+
+        if htype == "mass":
+            hamiltonian = torch.square(u).sum(-1).mean(-1, keepdim=True) * (self.x1 - self.x0)
+        else:
+            raise NotImplementedError
+        
+        return hamiltonian

@@ -11,6 +11,7 @@ class Equation(object):
         self.T = T
 
         self.name = name
+        self.hamiltonian = None
         
     def exact_initial(self, x: torch.Tensor):
         raise NotImplementedError
@@ -29,3 +30,7 @@ class Equation(object):
     
     def num_pde(self, model: ModelBase, x: torch.Tensor, t: torch.Tensor):
         raise NotImplementedError
+    
+    def calc_hamiltonian(self, u: torch.Tensor, htype="mass"):
+        raise NotImplementedError
+    

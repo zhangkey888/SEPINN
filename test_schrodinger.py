@@ -121,6 +121,7 @@ def parse_args():
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--nIter", type=int, default=10000)
     parser.add_argument("--cuda", action="store_true")
+    parser.add_argument("--gpu_id", type=int, default=0)
     
 
     args = parser.parse_args()
@@ -132,7 +133,7 @@ def main():
     args = parse_args()
 
     # device
-    device = torch.device("cuda:0") if args.cuda else torch.device("cpu")
+    device = torch.device(f"cuda:{args.gpu_id:d}") if args.cuda else torch.device("cpu")
 
     # hyper-paramters
     eq_name = args.eq
@@ -180,7 +181,7 @@ def main():
     elif model_name == "wkb":
         model = WKB(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
     elif model_name == "wkb-n":
-        model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
+        model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian)
     model = model.to(device)
 
     if loss_name == "cont-time-pinn":
@@ -188,10 +189,10 @@ def main():
     else:
         raise NotImplementedError
     
-    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, cuda=args.cuda)
-    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda)
+    pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, cuda=args.cuda, gpu_id=args.gpu_id)
+    pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda, gpu_id=args.gpu_id)
 
-    for it in range(nIter // 5):
+    for it in range(min(6000, nIter // 5)):
         loss = pinn_pt.pretrain(init_bs=init_bs)
 
         if (it + 1) % 1000 == 0:
@@ -207,16 +208,16 @@ def main():
 
         x = torch.linspace(eqn.x0, eqn.x1, steps=100).view(-1, 1)
         u0 = eqn.exact_initial(x).to(device)
-        mass = model.calc_exact_mass(u0)
-        print(f"mass = {mass.item():.2f}")
+        hamiltonian = eqn.calc_hamiltonian(u0, htype="mass")
+        print(f"hamiltonian = {hamiltonian.item():.2f}")
 
-        model.mass = mass
+        model.hamiltonian = hamiltonian
         model.normalize = True
 
     grad = LossData()
 
     for it in range(nIter):
-        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs)
+        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
         grad.add(torch.square(pinn.grad_out).mean().item())
 
@@ -229,7 +230,7 @@ def main():
         loss_boundary_records.add(loss_bd.item())
         loss_initial_records.add(loss_init.item())
 
-        if (it + 1) % 100 == 0:
+        if (it + 1) % 1 == 0:
             print(f"[it {it + 1:d}] pde = {loss_pde.item()}, boundary = {loss_bd.item()}, init = {loss_init.item()}")
 
             uh = pinn.get_num_init_results(Qx=30)
@@ -256,9 +257,9 @@ def main():
     np.save(os.path.join(log_loss_dir, "boundary.npy"), np.array(loss_boundary_records))
     np.save(os.path.join(log_loss_dir, "initial.npy"), np.array(loss_initial_records))
 
-    # LBFGS training
-    while pinn.lbfgs_step < pinn.lbfgs_total:
-        pinn.opt_lbfgs.step(pinn.lbfgs_closure)
+    # # LBFGS training
+    # while pinn.lbfgs_step < pinn.lbfgs_total:
+    #     pinn.opt_lbfgs.step(pinn.lbfgs_closure)
 
     uh = pinn.get_num_init_results(Qx=30)
     visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
@@ -270,7 +271,6 @@ def main():
     visualize_mass(uh, pinn.T, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "mass.png"))
 
     np.save(os.path.join(log_dir, "uh.npy"), uh)
-
 
 if __name__ == "__main__":
     main()    

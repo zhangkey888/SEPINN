@@ -8,7 +8,7 @@ from models.continuous_time import ModelBase
 from solvers.baseloss import BaseLoss
 
 class PINN(object):
-    def __init__(self, eqn: Equation, model: ModelBase, loss_handler: BaseLoss, T: float=1.0, lr=1e-3, lbfgs_iter: int=10, lbfgs_total: int=10000, cuda: bool=False) -> None:
+    def __init__(self, eqn: Equation, model: ModelBase, loss_handler: BaseLoss, T: float=1.0, lr=1e-3, lbfgs_iter: int=10, lbfgs_total: int=10000, cuda: bool=False, gpu_id: int=0) -> None:
         super().__init__()
 
         self.eqn = eqn
@@ -22,7 +22,7 @@ class PINN(object):
         self.lbfgs_step = 0
         self.lbfgs_total = lbfgs_total
 
-        self.device = torch.device("cuda:0") if cuda else torch.device("cpu")
+        self.device = torch.device(f"cuda:{gpu_id}") if cuda else torch.device("cpu")
 
         self.grad_out = None
         self.model.register_full_backward_hook(self.hook)
@@ -39,7 +39,7 @@ class PINN(object):
         if not time_slice:
             t = torch.rand(size=(inner_bs, 1)) * self.T
         else:
-            t = torch.rand(size=(1,)).expand_as(x) * self.T
+            t = torch.rand(size=(1,)) * self.T
         x = x.requires_grad_(True).to(self.device)
         t = t.requires_grad_(True).to(self.device)
         loss_pde = self.loss_handler.pde_loss(x, t).mean()# * (self.eqn.x1 - self.eqn.x0) * self.T
