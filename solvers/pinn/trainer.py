@@ -5,6 +5,7 @@ import numpy as np
 
 from equations.eqn_base import Equation
 from models.continuous_time import ModelBase
+from models.utils import derivative
 from solvers.baseloss import BaseLoss
 
 class PINN(object):
@@ -87,29 +88,3 @@ class PINN(object):
         self.opt.step()
 
         return loss
-
-    def get_num_results(self, Qx: int, Qt: int):
-        u = [None for _ in range(Qt)]
-        dt = self.T / Qt
-        
-        x = torch.linspace(self.eqn.x0, self.eqn.x1, steps=Qx).view(-1, 1).to(self.device)
-
-        for n in range(Qt):
-            with torch.no_grad():
-                t = torch.ones_like(x) * n * dt
-                t = t.to(self.device)
-
-                u[n] = self.model.forward(x, t).detach().cpu().numpy()
-
-        u = np.stack(u, axis=1)
-
-        return u
-
-    def get_num_init_results(self, Qx: int):
-        with torch.no_grad():
-            x = torch.linspace(self.eqn.x0, self.eqn.x1, steps=Qx).view(-1, 1).to(self.device)
-            t = torch.zeros_like(x).to(self.device)
-
-            u = self.model.forward(x, t).view(Qx, -1)
-
-        return u.detach().cpu().numpy()

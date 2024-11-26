@@ -63,31 +63,12 @@ class WKB_N(ModelBase):
         self.hamiltonian = None
         self.hamiltonian_fn = hamiltonian_fn
     
-    def calc_hamiltonian_by_t(self, t: torch.Tensor, hamiltonian_fn, sample_size: int=100):
+    def calc_hamiltonian_by_t(self, t: torch.Tensor, sample_size: int=100):
         """
         every element of t must equal
         """
-        # generate data
-        # t = t.view(-1, 1)
-        t_size = t.size(0)
-        x = torch.linspace(self.x0, self.x1, sample_size).to(t.device).view(-1, 1)
-
-        # hamiltonian = [None for _ in range(t_size)]
-
-        # for i in range(t_size):
-        #     t_ = t[i:i+1, :].expand_as(x)
-        #     u = self.forward(x, t_, normalize=False)
-
-        #     # calculate hamiltonian
-        #     hamiltonian[i] = hamiltonian_fn(u)
-
-        # hamiltonian = torch.stack(hamiltonian, dim=0)
-
-        t = t.view(-1, 1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
-        x = x.view(1, -1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
-
-        u = self.forward(x, t, normalize=False).view(t_size, sample_size, -1)
-        hamiltonian = hamiltonian_fn(u)
+        
+        hamiltonian = self.hamiltonian_fn(t, self, sample_size)
 
         return hamiltonian
     
@@ -119,7 +100,7 @@ class WKB_N(ModelBase):
             normalize = self.normalize
 
         if normalize:
-            hamiltonian = self.calc_hamiltonian_by_t(t, hamiltonian_fn=self.hamiltonian_fn)
+            hamiltonian = self.calc_hamiltonian_by_t(t, sample_size=100)
             # A = A / torch.sqrt(mass) * torch.sqrt(self.mass)
             alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
         else:
@@ -145,19 +126,12 @@ class Standard_N(ModelBase):
         self.hamiltonian = None
         self.hamiltonian_fn = hamiltonian_fn
     
-    def calc_hamiltonian_by_t(self, t: torch.Tensor, hamiltonian_fn, sample_size: int=100):
+    def calc_hamiltonian_by_t(self, t: torch.Tensor, sample_size: int=100):
         """
         every element of t must equal
         """
-        # generate data
-        t_size = t.size(0)
-        x = torch.linspace(self.x0, self.x1, sample_size).to(t.device).view(-1, 1)
-
-        t = t.view(-1, 1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
-        x = x.view(1, -1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
-
-        u = self.forward(x, t, normalize=False).view(t_size, sample_size, -1)
-        hamiltonian = hamiltonian_fn(u)
+        
+        hamiltonian = self.hamiltonian_fn(t, self, sample_size)
 
         return hamiltonian
     
@@ -187,7 +161,7 @@ class Standard_N(ModelBase):
             normalize = self.normalize
 
         if normalize:
-            hamiltonian = self.calc_hamiltonian_by_t(t, hamiltonian_fn=self.hamiltonian_fn)
+            hamiltonian = self.calc_hamiltonian_by_t(t, sample_size=100)
             alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
         else:
             alpha = 1.0

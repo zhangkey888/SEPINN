@@ -10,6 +10,9 @@ class Equation(object):
         self.x1 = x1
         self.T = T
 
+        self.dim_in = 2
+        self.dim_out = 1
+
         self.name = name
         self.hamiltonian = None
         
@@ -32,5 +35,8 @@ class Equation(object):
         raise NotImplementedError
     
     def calc_hamiltonian(self, u: torch.Tensor, htype="mass"):
+        raise NotImplementedError
+    
+    def calc_hamiltonian_by_t(self, t: torch.Tensor, model: ModelBase, sample_size: int=100, htype="mass"):
         raise NotImplementedError
     

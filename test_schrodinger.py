@@ -181,9 +181,9 @@ def main():
     elif model_name == "wkb":
         model = WKB(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
     elif model_name == "wkb-n":
-        model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian)
+        model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian_by_t)
     elif model_name == "standard-n":
-        model = Standard_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian)
+        model = Standard_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian_by_t)
     model = model.to(device)
 
     if loss_name == "cont-time-pinn":
@@ -200,8 +200,8 @@ def main():
         if (it + 1) % 1000 == 0:
             print(f"[pre it {it + 1:d}] init = {loss.item()}")
 
-            uh = pinn_pt.get_num_init_results(Qx=30)
-            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
+            uh = eqn.get_num_init_results(model=model, Qx=100, device=device)
+            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_u_init.png"))
 
         # if (it + 1) % 4000 == 0:
         #     pinn_pt.opt.param_groups[0]['lr'] /= 4
@@ -209,7 +209,7 @@ def main():
     if model_name in ["wkb-n", "standard-n"]:
 
         x = torch.linspace(eqn.x0, eqn.x1, steps=100).view(-1, 1)
-        u0 = eqn.exact_initial(x).to(device)
+        u0 = eqn.exact_initial(x).to(device).view(1, 100, -1)
         hamiltonian = eqn.calc_hamiltonian(u0, htype="mass")
         print(f"hamiltonian = {hamiltonian.item():.2f}")
 
@@ -225,10 +225,6 @@ def main():
 
         grad.add(torch.square(pinn.grad_out).mean().item())
 
-        # loss_total_records[it] = loss_total.item()
-        # loss_pde_records[it] = loss_pde.item()
-        # loss_boundary_records[it] = loss_bd.item()
-        # loss_initial_records[it] = loss_init.item()
         loss_total_records.add(loss_total.item())
         loss_pde_records.add(loss_pde.item())
         loss_boundary_records.add(loss_bd.item())
@@ -238,10 +234,10 @@ def main():
             t1 = time.time()
             print(f"[it {it + 1:d}: {t1 - t0:.2f}] pde = {loss_pde_records.get_latest_value()}, boundary = {loss_boundary_records.get_latest_value()}, init = {loss_initial_records.get_latest_value()}")
 
-            uh = pinn.get_num_init_results(Qx=30)
-            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
+            uh = eqn.get_num_init_results(model=model, Qx=100, device=device)
+            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_u_init.png"))
 
-            uh = pinn.get_num_results(Qx=100, Qt=100)
+            uh = eqn.get_num_results(model=model, Qx=100, Qt=100, device=device)
             visualize(uh[:, :, 0], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ur.png"))
             visualize(uh[:, :, 1], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ui.png"))
             visualize(np.sqrt(np.square(uh).sum(2)), eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "density.png"))

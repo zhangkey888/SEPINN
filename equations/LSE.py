@@ -1,6 +1,7 @@
 #!-*- coding:utf-8 -*-
 
 import torch
+import numpy as np
 
 from equations.eqn_base import Equation
 from models.continuous_time import ModelBase
@@ -11,6 +12,8 @@ class LSE(Equation):
         super(LSE, self).__init__(x0=x0, x1=x1, T=T, name=name)
 
         self.epsilon = epsilon
+
+        self.dim_out = 2
 
         self.info = f"{name}_x0={self.x0:.2f}_x1={self.x1:.2f}_T={self.T:.2f}_eps={self.epsilon:.2e}"
 
@@ -110,16 +113,71 @@ class LSE(Equation):
 
         return f
     
+    def calc_hamiltonian_density(self, u: torch.Tensor, htype="mass") -> torch.Tensor:
+
+        density = torch.square(u).sum(-1, keepdim=True)
+
+        return density
+    
     def calc_hamiltonian(self, u: torch.Tensor, htype="mass") -> torch.Tensor:
+        """
+        u size = (t_size, x_size, u_dim)
+        """
 
         hamiltonian = None
 
         if htype == "mass":
-            hamiltonian = torch.square(u).sum(-1).mean(-1, keepdim=True) * (self.x1 - self.x0)
+            hamiltonian = self.calc_hamiltonian_density(u).mean(1) * (self.x1 - self.x0)
         else:
             raise NotImplementedError
         
         return hamiltonian
+    
+    def calc_hamiltonian_by_t(self, t: torch.Tensor, model: ModelBase, sample_size: int=100, htype="mass"):
+        """
+        t size = (t_size, 1)
+        """
+        # generate data
+        t_size = t.size(0)
+        x = torch.linspace(self.x0, self.x1, sample_size).to(t.device).view(-1, 1)
+
+        t = t.view(-1, 1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
+        x = x.view(1, -1, 1).expand(t_size, sample_size, 1).reshape(-1, 1)
+
+        u = model.forward(x, t, normalize=False)
+        hamiltonian = self.calc_hamiltonian(u=u.view(t_size, sample_size, -1), htype=htype)
+
+        return hamiltonian
+
+    def get_num_results(self, model: ModelBase, Qx: int, Qt: int, device = torch.device("cpu")):
+        u = [None for _ in range(Qt)]
+
+        dt = self.T / Qt
+        
+        x = torch.linspace(self.x0, self.x1, steps=Qx).view(-1, 1).to(device)
+
+        for n in range(Qt):
+            with torch.no_grad():
+                t = torch.ones_like(x) * n * dt
+                t = t.to(device)
+
+                u_ = model.forward(x, t)
+                u[n] = u_.detach().cpu().numpy()
+
+        u = np.stack(u, axis=1)
+
+        return u
+
+    def get_num_init_results(self, model: ModelBase, Qx: int, device = torch.device("cpu")):
+        with torch.no_grad():
+            x = torch.linspace(self.x0, self.x1, steps=Qx).view(-1, 1).to(device)
+            t = torch.zeros_like(x).to(device)
+
+            u = model.forward(x, t).view(Qx, -1)
+
+        u = u.detach().cpu().numpy()
+
+        return u
 
 class LSE3(Equation):
     def __init__(self, x0: float=0, x1: float=1, T: float=1.0, epsilon: float=1, name="LSE") -> None:
