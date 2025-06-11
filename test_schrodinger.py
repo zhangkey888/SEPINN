@@ -9,7 +9,7 @@ import time
 
 from equations.LSE import LSE
 from equations.NLSE import NLSE
-from models.continuous_time import Standard, WKB, WKB_N, Standard_N
+from models.continuous_time import Standard, WKB, WKB_N, Standard_N, WKB_gN
 from solvers.pinn.loss import ContTimePinnLoss
 from solvers.pinn.trainer import PINN
 
@@ -106,12 +106,31 @@ def visualize_loss_curves(loss: LossData, x1: int=10000, save_fname: str="test.p
 
     plt.clf(); plt.cla(); plt.close()
 
+def visualize_diff_curves(diff: list, x1: int=10000, save_fname: str="test.png", if_log: bool=False):
+    
+    fig, ax = plt.subplots()
+    fig.set_tight_layout(True)
+
+    x = np.arange(len(diff)) + 1
+    x1 = min(x1, 1.05 * len(diff))
+    ax.plot(x, diff, lw=2)
+    if if_log:
+        ax.set_yscale("log")
+    ax.set_xlabel("Step", fontdict={"size": 16})
+    ax.set_ylabel("Diff", fontdict={"size": 16})
+    ax.set_xlim(left=0, right=x1)
+    ax.grid(True)
+
+    fig.savefig(save_fname, dpi=100)
+
+    plt.clf(); plt.cla(); plt.close()
+
 def parse_args():
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--eq", type=str, default="LSE")
     parser.add_argument("--eps", type=float, default=1.0)
-    parser.add_argument("--model", type=str, default="standard", choices=["standard", "wkb", "wkb-n", "standard-n"])
+    parser.add_argument("--model", type=str, default="standard", choices=["standard", "wkb", "wkb-n", "standard-n", "wkb-gn"])
     parser.add_argument("--loss", type=str, default="cont-time-pinn", choices=["cont-time-pinn"])
     parser.add_argument("--T", type=float, default=1.57079633)
     parser.add_argument("--dim_h", type=int, default=20)
@@ -184,7 +203,12 @@ def main():
         model = WKB_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian_by_t)
     elif model_name == "standard-n":
         model = Standard_N(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian_by_t)
+    elif model_name == "wkb-gn":
+        model = WKB_gN(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T, hamiltonian_fn=eqn.calc_hamiltonian_by_t, gap_step=1, M_fit_step=30)
     model = model.to(device)
+
+    if model_name == "wkb-gn":
+        model.M = model.M.to(device)
 
     if loss_name == "cont-time-pinn":
         loss_handler = ContTimePinnLoss(eqn=eqn, model=model)
@@ -194,19 +218,19 @@ def main():
     pinn_pt = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, cuda=args.cuda, gpu_id=args.gpu_id)
     pinn = PINN(eqn=eqn, model=model, loss_handler=loss_handler, T=T, lr=args.lr, lbfgs_iter=20, lbfgs_total=nIter // 5, cuda=args.cuda, gpu_id=args.gpu_id)
 
-    for it in range(min(6000, nIter // 5)):
-        loss = pinn_pt.pretrain(init_bs=init_bs)
+    # for it in range(min(6000, nIter // 5)):
+    #     loss = pinn_pt.pretrain(init_bs=init_bs)
 
-        if (it + 1) % 1000 == 0:
-            print(f"[pre it {it + 1:d}] init = {loss.item()}")
+    #     if (it + 1) % 1000 == 0:
+    #         print(f"[pre it {it + 1:d}] init = {loss.item()}")
 
-            uh = eqn.get_num_init_results(model=model, Qx=100, device=device)
-            visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_u_init.png"))
+    #         uh = eqn.get_num_init_results(model=model, Qx=100, device=device)
+    #         visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_u_init.png"))
 
-        # if (it + 1) % 4000 == 0:
-        #     pinn_pt.opt.param_groups[0]['lr'] /= 4
+    #     # if (it + 1) % 4000 == 0:
+    #     #     pinn_pt.opt.param_groups[0]['lr'] /= 4
 
-    if model_name in ["wkb-n", "standard-n"]:
+    if model_name in ["wkb-n", "standard-n", "wkb-gn"]:
 
         x = torch.linspace(eqn.x0, eqn.x1, steps=100).view(-1, 1)
         u0 = eqn.exact_initial(x).to(device).view(1, 100, -1)
@@ -221,6 +245,9 @@ def main():
 
     for it in range(nIter):
 
+        if model_name == "wkb-gn" and it % 1 == 0:
+            pinn.model.fit_M(samples=1000)
+
         loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
         grad.add(torch.square(pinn.grad_out).mean().item())
@@ -231,6 +258,8 @@ def main():
         loss_initial_records.add(loss_init.item())
 
         if (it + 1) % 100 == 0:
+            if model_name == "wkb-gn":
+                pinn.model.mode = "inference"
             t1 = time.time()
             print(f"[it {it + 1:d}: {t1 - t0:.2f}] pde = {loss_pde_records.get_latest_value()}, boundary = {loss_boundary_records.get_latest_value()}, init = {loss_initial_records.get_latest_value()}")
 
@@ -250,6 +279,13 @@ def main():
 
             visualize_loss_curves(grad, x1=nIter, save_fname=os.path.join(log_loss_dir, "grad.png"), if_log=True)
 
+            if model_name == "wkb-n":
+                visualize_diff_curves(pinn.model.alpha_diff_history, x1=nIter, save_fname=os.path.join(log_loss_dir, "alpha_diff.png"), if_log=True)
+                visualize_diff_curves(pinn.model.ham_min, x1=nIter, save_fname=os.path.join(log_loss_dir, "ham_min.png"), if_log=True)
+                visualize_diff_curves(pinn.model.ham_max, x1=nIter, save_fname=os.path.join(log_loss_dir, "ham_max.png"), if_log=True)
+
+            # input("see")
+
             t0 = time.time()
 
         if (it + 1) % (nIter * 3 // 4) == 0:
@@ -264,10 +300,13 @@ def main():
     # while pinn.lbfgs_step < pinn.lbfgs_total:
     #     pinn.opt_lbfgs.step(pinn.lbfgs_closure)
 
-    uh = pinn.get_num_init_results(Qx=30)
+    if model_name == "wkb-gn":
+        pinn.model.mode = "inference"
+
+    uh = eqn.get_num_init_results(pinn.model, Qx=30, device=device)
     visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_init.png"))
 
-    uh = pinn.get_num_results(Qx=100, Qt=100)
+    uh = eqn.get_num_results(model, Qx=100, Qt=100, device=device)
     visualize(uh[:, :, 0], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ur.png"))
     visualize(uh[:, :, 1], eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "num_ui.png"))
     visualize(np.sqrt(np.square(uh).sum(2)), eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "density.png"))

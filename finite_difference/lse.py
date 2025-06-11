@@ -6,7 +6,7 @@ import matplotlib.pyplot as plt
 
 matplotlib.use("agg")
 
-EPS = 0.0256
+EPS = 0.1
 
 def visualize(uh: np.ndarray, x0: float=0, x1: float=1, T: float=1, save_fname: str="test.png"):
 
@@ -115,14 +115,16 @@ def solve_lse(x0: float=0.0, x1: float=1.0, T: float=0.1, Nx: int=100, Nt: int=1
         
     ur_t = np.stack(ur_t, axis=0)
     ui_t = np.stack(ui_t, axis=0)
+    rho_t = np.square(ur_t) + np.square(ui_t)
 
     visualize(ur_t.transpose(), x0=x0, x1=x1, T=T, save_fname="./num_ur.png")
     visualize(ui_t.transpose(), x0=x0, x1=x1, T=T, save_fname="./num_ui.png")
+    visualize(rho_t.transpose(), x0=x0, x1=x1, T=T, save_fname="./num_rho.png")
 
 if __name__ == "__main__":
     x0 = 0
     x1 = 1
     T = 0.1
-    Nx = 100
-    Nt = 100
+    Nx = 200
+    Nt = 200
     solve_lse(x0, x1, T, Nx, Nt)

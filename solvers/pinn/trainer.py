@@ -2,6 +2,7 @@
 
 import torch
 import numpy as np
+import time
 
 from equations.eqn_base import Equation
 from models.continuous_time import ModelBase
@@ -17,8 +18,12 @@ class PINN(object):
         self.loss_handler = loss_handler
         self.T = T
 
-        self.opt = torch.optim.Adam(model.parameters(), lr=lr, betas=(0.9, 0.999))
-        self.opt_lbfgs = torch.optim.LBFGS(model.parameters(), lr=lr, max_iter=lbfgs_iter)
+        # for n, p in model.net.named_parameters():
+        #     print(n)
+        # input()
+
+        self.opt = torch.optim.Adam(model.net.parameters(), lr=lr, betas=(0.9, 0.999))
+        self.opt_lbfgs = torch.optim.LBFGS(model.net.parameters(), lr=lr, max_iter=lbfgs_iter)
 
         self.lbfgs_step = 0
         self.lbfgs_total = lbfgs_total
@@ -43,7 +48,9 @@ class PINN(object):
             t = torch.rand(size=(1,)) * self.T
         x = x.requires_grad_(True).to(self.device)
         t = t.requires_grad_(True).to(self.device)
+        self.model.record_alpha_diff = True
         loss_pde = self.loss_handler.pde_loss(x, t).mean()# * (self.eqn.x1 - self.eqn.x0) * self.T
+        self.model.record_alpha_diff = False
 
         # boundary loss
         t = torch.rand(size=(bd_bs, 1)) * self.T
@@ -55,7 +62,11 @@ class PINN(object):
         x = x.requires_grad_(True).to(self.device)
         loss_init = self.loss_handler.initial_loss(x).mean()# * (self.eqn.x1 - self.eqn.x0)
 
-        loss_total = loss_pde + loss_bd + loss_init
+        # np_loss = np.array([loss_pde.item(), loss_bd.item(), loss_init.item()])
+        # w = 3 * np_loss / np.sum(np_loss)
+        w = np.ones(3,)
+
+        loss_total = w[0] * loss_pde + w[1] * loss_bd + w[2] * loss_init
 
         loss_total.backward()
         self.opt.step()
