@@ -6,6 +6,7 @@ import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 import time
+from typing import List
 
 from equations.LSE import LSE
 from equations.NLSE import NLSE
@@ -62,11 +63,11 @@ def visualize_init(u: np.ndarray, x0: float=0, x1: float=1, save_fname: str="tes
     plt.clf(); plt.cla(); plt.close()
 
 class LossData(object):
-    def __init__(self, a=0.9):
+    def __init__(self, a=0.9, val: List = None, ema: List = None):
         self.a = a
-        self.val = list()
-        self.ema = list()
-        self.cnt: int = 0
+        self.val = val if val is not None else list()
+        self.ema = ema if ema is not None else list()
+        self.cnt: int = len(self.val)
 
     def add(self, v):
         self.val.append(v)
@@ -85,8 +86,14 @@ class LossData(object):
 
     def __len__(self):
         return self.cnt
+    
+    def __sub__(self, other):
+        val = np.array(self.val) - np.array(other.val)
+        ema = np.array(self.ema) - np.array(other.ema)
+        return LossData(a=self.a, val=val.tolist(), ema=ema.tolist())
 
-def visualize_loss_curves(loss: LossData, x1: int=10000, save_fname: str="test.png", if_log: bool=False):
+
+def visualize_loss_curves(loss: LossData, x1: int=10000, save_fname: str="test.png", scale: str="log"):
     
     fig, ax = plt.subplots()
     fig.set_tight_layout(True)
@@ -95,12 +102,33 @@ def visualize_loss_curves(loss: LossData, x1: int=10000, save_fname: str="test.p
     x1 = min(x1, 1.05 * len(loss))
     ax.plot(x, loss.val, alpha=0.3)
     ax.plot(x, loss.ema, lw=2)
+    ax.set_yscale(scale)
+    ax.set_xlabel("Step", fontdict={"size": 16})
+    ax.set_ylabel("Loss", fontdict={"size": 16})
+    ax.set_xlim(left=0, right=x1)
+    ax.grid(True)
+
+    fig.savefig(save_fname, dpi=100)
+
+    plt.clf(); plt.cla(); plt.close()
+
+def visualize_multloss_curves(losses: List[LossData], labels: List[str], x1: int=10000, save_fname: str="test.png", if_log: bool=False):
+    
+    fig, ax = plt.subplots()
+    fig.set_tight_layout(True)
+
+    x = np.arange(len(losses[0])) + 1
+    x1 = min(x1, 1.05 * len(losses[0]))
+    for i, loss in enumerate(losses):
+        ax.plot(x, loss.val, alpha=0.3)
+        ax.plot(x, loss.ema, lw=2, label=f"{labels[i]}")
     if if_log:
         ax.set_yscale("log")
     ax.set_xlabel("Step", fontdict={"size": 16})
     ax.set_ylabel("Loss", fontdict={"size": 16})
     ax.set_xlim(left=0, right=x1)
     ax.grid(True)
+    ax.legend(loc="upper right", prop={"size": 12}, ncol=len(labels))
 
     fig.savefig(save_fname, dpi=100)
 
@@ -169,14 +197,18 @@ def main():
     nIter = args.nIter
 
     # loss records
-    # loss_total_records = [None for _ in range(nIter)]
-    # loss_pde_records = [None for _ in range(nIter)]
-    # loss_boundary_records = [None for _ in range(nIter)]
-    # loss_initial_records = [None for _ in range(nIter)]
     loss_total_records = LossData()
     loss_pde_records = LossData()
     loss_boundary_records = LossData()
     loss_initial_records = LossData()
+    loss0_total_records = LossData()
+    loss0_pde_records = LossData()
+    loss0_boundary_records = LossData()
+    loss0_initial_records = LossData()
+    loss1_total_records = LossData()
+    loss1_pde_records = LossData()
+    loss1_boundary_records = LossData()
+    loss1_initial_records = LossData()
 
     if eq_name == "LSE":
         eqn = LSE(epsilon=epsilon, T=T)
@@ -243,12 +275,28 @@ def main():
     grad = LossData()
     t0 = time.time()
 
+    if model_name == "wkb-gn":
+        pinn.model.fit_M(samples=1000)
+
     for it in range(nIter):
+
+        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+
+        loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
         if model_name == "wkb-gn" and it % 1 == 0:
             pinn.model.fit_M(samples=1000)
 
-        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+            loss_total1, loss_pde1, loss_bd1, loss_init1 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+
+            loss1_total_records.add(loss_total1.item())
+            loss1_pde_records.add(loss_pde1.item())
+            loss1_boundary_records.add(loss_bd1.item())
+            loss1_initial_records.add(loss_init1.item())
+
+            # print(f"[it {it}], before backward: total = {loss_total.item():.4e}, pde = {loss_pde.item():.4e}, bd = {loss_bd.item():.4e}, init = {loss_init.item():.4e}")
+            # print(f"[it {it}], before fit M: total = {loss_total0.item():.4e}, pde = {loss_pde0.item():.4e}, bd = {loss_bd0.item():.4e}, init = {loss_init0.item():.4e}")
+            # print(f"[it {it}], after fit M: total = {loss_total1.item():.4e}, pde = {loss_pde1.item():.4e}, bd = {loss_bd1.item():.4e}, init = {loss_init1.item():.4e}")
 
         grad.add(torch.square(pinn.grad_out).mean().item())
 
@@ -256,6 +304,11 @@ def main():
         loss_pde_records.add(loss_pde.item())
         loss_boundary_records.add(loss_bd.item())
         loss_initial_records.add(loss_init.item())
+
+        loss0_total_records.add(loss_total0.item())
+        loss0_pde_records.add(loss_pde0.item())
+        loss0_boundary_records.add(loss_bd0.item())
+        loss0_initial_records.add(loss_init0.item())
 
         if (it + 1) % 100 == 0:
             if model_name == "wkb-gn":
@@ -272,19 +325,33 @@ def main():
             visualize(np.sqrt(np.square(uh).sum(2)), eqn.x0, eqn.x1, pinn.T, os.path.join(log_dir, "density.png"))
             visualize_mass(uh, pinn.T, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "mass.png"))
 
-            visualize_loss_curves(loss_total_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "total.png"), if_log=True)
-            visualize_loss_curves(loss_pde_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "pde.png"), if_log=True)
-            visualize_loss_curves(loss_boundary_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary.png"), if_log=True)
-            visualize_loss_curves(loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial.png"), if_log=True)
+            visualize_loss_curves(loss_total_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "total.png"), scale="log")
+            visualize_loss_curves(loss_pde_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "pde.png"), scale="log")
+            visualize_loss_curves(loss_boundary_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary.png"), scale="log")
+            visualize_loss_curves(loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial.png"), scale="log")
 
-            visualize_loss_curves(grad, x1=nIter, save_fname=os.path.join(log_loss_dir, "grad.png"), if_log=True)
+            if model_name == "wkb-gn":
+                # visualize_multloss_curves([loss_total_records, loss0_total_records, loss1_total_records], labels=["0", "1", "2"], x1=nIter, save_fname=os.path.join(log_loss_dir, "total_mult.png"), if_log=True)
+                # visualize_multloss_curves([loss_pde_records, loss0_pde_records, loss1_pde_records], labels=["0", "1", "2"], x1=nIter, save_fname=os.path.join(log_loss_dir, "pde_mult.png"), if_log=True)
+                # visualize_multloss_curves([loss_boundary_records, loss0_boundary_records, loss1_boundary_records], labels=["0", "1", "2"], x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary_mult.png"), if_log=True)
+                # visualize_multloss_curves([loss_initial_records, loss0_initial_records, loss1_initial_records], labels=["0", "1", "2"], x1=nIter, save_fname=os.path.join(log_loss_dir, "initial_mult.png"), if_log=True)
+                visualize_multloss_curves([loss_total_records, loss0_total_records], labels=["0", "1"], x1=nIter, save_fname=os.path.join(log_loss_dir, "total_mult.png"), if_log=True)
+                visualize_multloss_curves([loss_pde_records, loss0_pde_records], labels=["0", "1"], x1=nIter, save_fname=os.path.join(log_loss_dir, "pde_mult.png"), if_log=True)
+                visualize_multloss_curves([loss_boundary_records, loss0_boundary_records], labels=["0", "1"], x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary_mult.png"), if_log=True)
+                visualize_multloss_curves([loss_initial_records, loss0_initial_records], labels=["0", "1"], x1=nIter, save_fname=os.path.join(log_loss_dir, "initial_mult.png"), if_log=True)
+
+
+                visualize_loss_curves(loss0_total_records - loss_total_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "total_diff.png"), scale="symlog")
+                visualize_loss_curves(loss0_pde_records - loss_pde_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "pde_diff.png"), scale="symlog")
+                visualize_loss_curves(loss0_boundary_records - loss_boundary_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary_diff.png"), scale="symlog")
+                visualize_loss_curves(loss0_initial_records - loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial_diff.png"), scale="symlog")
+
+            visualize_loss_curves(grad, x1=nIter, save_fname=os.path.join(log_loss_dir, "grad.png"), scale="log")
 
             if model_name == "wkb-n":
                 visualize_diff_curves(pinn.model.alpha_diff_history, x1=nIter, save_fname=os.path.join(log_loss_dir, "alpha_diff.png"), if_log=True)
                 visualize_diff_curves(pinn.model.ham_min, x1=nIter, save_fname=os.path.join(log_loss_dir, "ham_min.png"), if_log=True)
                 visualize_diff_curves(pinn.model.ham_max, x1=nIter, save_fname=os.path.join(log_loss_dir, "ham_max.png"), if_log=True)
-
-            # input("see")
 
             t0 = time.time()
 

@@ -36,7 +36,7 @@ class PINN(object):
     def hook(self, module, grad_in, grad_out):
         self.grad_out = grad_out[0]
 
-    def train_step(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
+    def collect_loss(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
 
         self.opt.zero_grad()
 
@@ -64,9 +64,17 @@ class PINN(object):
 
         # np_loss = np.array([loss_pde.item(), loss_bd.item(), loss_init.item()])
         # w = 3 * np_loss / np.sum(np_loss)
-        w = np.ones(3,)
+        w = np.array([1.0, 1.0, 1.0])
 
         loss_total = w[0] * loss_pde + w[1] * loss_bd + w[2] * loss_init
+
+        return loss_total, loss_pde, loss_bd, loss_init
+
+    def train_step(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
+
+        self.opt.zero_grad()
+        
+        loss_total, loss_pde, loss_bd, loss_init = self.collect_loss(inner_bs=inner_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=time_slice)
 
         loss_total.backward()
         self.opt.step()
