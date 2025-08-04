@@ -17,12 +17,15 @@ class PINN(object):
         self.model = model
         self.loss_handler = loss_handler
         self.T = T
-
-        # for n, p in model.net.named_parameters():
-        #     print(n)
-        # input()
-
-        self.opt = torch.optim.Adam(model.net.parameters(), lr=lr, betas=(0.9, 0.999))
+        self.lr=lr
+        #self.opt = torch.optim.Adam(model.net.parameters(), lr=self.lr, betas=(0.9, 0.999))
+        self.opt = torch.optim.SGD(
+    model.net.parameters(),
+    lr=lr,          # 初始学习率通常比Adam大10倍
+    momentum=0.9,     # 模拟Adam的惯性效果
+    nesterov=True,    # 启用Nesterov加速
+    weight_decay=1e-4 # 如果原Adam有weight_decay需保留
+)
         self.opt_lbfgs = torch.optim.LBFGS(model.net.parameters(), lr=lr, max_iter=lbfgs_iter)
 
         self.lbfgs_step = 0
@@ -37,7 +40,8 @@ class PINN(object):
         self.grad_out = grad_out[0]
 
     def collect_loss(self, inner_bs: int=100, bd_bs: int=100, init_bs: int=100, time_slice: bool=False):
-
+        
+        torch.manual_seed(42)
         self.opt.zero_grad()
 
         # pde loss

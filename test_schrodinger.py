@@ -7,7 +7,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 import time
 from typing import List
-
+import copy  
 from equations.LSE import LSE
 from equations.NLSE import NLSE
 from models.continuous_time import Standard, WKB, WKB_N, Standard_N, WKB_gN
@@ -62,6 +62,9 @@ def visualize_init(u: np.ndarray, x0: float=0, x1: float=1, save_fname: str="tes
 
     plt.clf(); plt.cla(); plt.close()
 
+
+
+
 class LossData(object):
     def __init__(self, a=0.9, val: List = None, ema: List = None):
         self.a = a
@@ -92,7 +95,52 @@ class LossData(object):
         ema = np.array(self.ema) - np.array(other.ema)
         return LossData(a=self.a, val=val.tolist(), ema=ema.tolist())
 
+def visualize_loss_diffs(loss_diff1: LossData, 
+                        loss_diff2: LossData,
+                        x1: int = 10000,
+                        save_fname: str = "loss_diffs.png",
+                        scale: str = "symlog") -> None:
+    """
+    绘制两条损失差异曲线（保持与visualize_loss_curves一致的风格）
+    
+    Parameters:
+    -----------
+    loss_diff1 : LossData
+        第一个损失差异 (loss0_total_records - loss_total_records)
+    loss_diff2 : LossData
+        第二个损失差异 (loss1_total_records - loss0_total_records)
+    x1 : int
+        最大显示步数（自动截断）
+    save_fname : str
+        保存文件名
+    scale : str
+        坐标轴缩放类型（"symlog"/"log"/"linear"）
+    """
+    fig, ax = plt.subplots()
+    fig.set_tight_layout(True)
 
+    # 生成x轴数据（与原函数逻辑一致）
+    x = np.arange(len(loss_diff1)) + 1
+    x1 = min(x1, int(1.05 * len(loss_diff1)))
+    
+    # 绘制曲线（保持原风格的半透明+EMA线条）
+    ax.plot(x, loss_diff1.val, color='#1f77b4', alpha=0.3, label='loss0-loss (raw)')
+    ax.plot(x, loss_diff1.ema, color='#1f77b4', lw=2, label='loss0-loss (EMA)')
+    
+    ax.plot(x, loss_diff2.val, color='#ff7f0e', alpha=0.3, label='loss1-loss0 (raw)')
+    ax.plot(x, loss_diff2.ema, color='#ff7f0e', lw=2, linestyle='--', label='loss1-loss0 (EMA)')
+
+    # 坐标轴设置（字体大小与grid风格完全一致）
+    ax.set_xlabel("Step", fontdict={"size": 16})
+    ax.set_ylabel("Loss Difference", fontdict={"size": 16})
+    ax.set_yscale(scale)
+    ax.set_xlim(left=0, right=x1)
+    ax.grid(True, linestyle=':', alpha=0.6)
+
+    # 图例和保存（保持原dpi和清理方式）
+    ax.legend(fontsize=10, framealpha=0.8)
+    fig.savefig(save_fname, dpi=100)
+    plt.clf(); plt.cla(); plt.close()
 def visualize_loss_curves(loss: LossData, x1: int=10000, save_fname: str="test.png", scale: str="log"):
     
     fig, ax = plt.subplots()
@@ -157,16 +205,16 @@ def parse_args():
     parser = argparse.ArgumentParser()
 
     parser.add_argument("--eq", type=str, default="LSE")
-    parser.add_argument("--eps", type=float, default=1.0)
-    parser.add_argument("--model", type=str, default="standard", choices=["standard", "wkb", "wkb-n", "standard-n", "wkb-gn"])
+    parser.add_argument("--eps", type=float, default=0.1)
+    parser.add_argument("--model", type=str, default="wkb-gn", choices=["standard", "wkb", "wkb-n", "standard-n", "wkb-gn"])
     parser.add_argument("--loss", type=str, default="cont-time-pinn", choices=["cont-time-pinn"])
-    parser.add_argument("--T", type=float, default=1.57079633)
+    parser.add_argument("--T", type=float, default=0.1)
     parser.add_argument("--dim_h", type=int, default=20)
-    parser.add_argument("--pde_bs", type=int, default=1000)
-    parser.add_argument("--bd_bs", type=int, default=50)
-    parser.add_argument("--init_bs", type=int, default=50)
-    parser.add_argument("--lr", type=float, default=1e-3)
-    parser.add_argument("--nIter", type=int, default=10000)
+    parser.add_argument("--pde_bs", type=int, default=10000)
+    parser.add_argument("--bd_bs", type=int, default=100)
+    parser.add_argument("--init_bs", type=int, default=100)
+    parser.add_argument("--lr", type=float, default=1e-4)
+    parser.add_argument("--nIter", type=int, default=60000)
     parser.add_argument("--cuda", action="store_true")
     parser.add_argument("--gpu_id", type=int, default=0)
     
@@ -277,13 +325,41 @@ def main():
 
     if model_name == "wkb-gn":
         pinn.model.fit_M(samples=1000)
+    count1 =0
+    count2 =0
+    count3 =0
+    count4 =0
+    # 可选：备份优化器状态
 
     for it in range(nIter):
+        if it % 100 == 0:
+            model_state_backup = copy.deepcopy(pinn.model.net.state_dict())
+            optimizer_state_backup = copy.deepcopy(pinn.opt.state_dict())  
+            lr_candidates = [args.lr * (0.1 * i) for i in range(1, 11)] 
+            for lr in lr_candidates:
+                pinn.model.net.load_state_dict(model_state_backup)
+                pinn.opt.load_state_dict(optimizer_state_backup) 
+                pinn.lr=lr
+                loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
-        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+                loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+                pinn.model.fit_M(samples=1000)
+                
+                loss_total1, loss_pde1, loss_bd1, loss_init1 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+                print(f"[it {it}], before backward: total = {loss_total.item():.4e}, pde = {loss_pde.item():.4e}, bd = {loss_bd.item():.4e}, init = {loss_init.item():.4e}")
+                print(f"[it {it}], 梯度: total = {loss_total0.item() - loss_total.item():.4e}, pde = {loss_pde0.item() - loss_pde.item():.4e}, bd = {loss_bd0.item() - loss_bd.item():.4e}, init = {loss_init0.item() - loss_init.item():.4e}")
+                print(f"[it {it}], before fit M: total = {loss_total0.item():.4e}, pde = {loss_pde0.item():.4e}, bd = {loss_bd0.item():.4e}, init = {loss_init0.item():.4e}")
+                print(f"[it {it}], after fit M: total = {loss_total1.item():.4e}, pde = {loss_pde1.item():.4e}, bd = {loss_bd1.item():.4e}, init = {loss_init1.item():.4e}")
+                print(f"[it {it}], 投影: total = {loss_total1.item() - loss_total0.item():.4e}, pde = {loss_pde1.item() - loss_pde0.item():.4e}, bd = {loss_bd1.item() - loss_bd0.item():.4e}, init = {loss_init1.item() - loss_init0.item():.4e}")
+                log_content = f"[it {it}], lr={lr},梯度: total = {loss_total0.item() - loss_total.item():.4e},投影: total = {loss_total1.item() - loss_total0.item():.4e}\n"
+                with open('log_不同学习率比较—sgd.txt', 'a') as f:  # 'a' 表示追加写入
+                    f.write(log_content)
+        
+        else :   
+            loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
-        loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
-
+            loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+        #print(f"[it {it}], 梯度: total = {loss_total.item() - loss_total0.item():.4e}, pde = {loss_pde0.item() - loss_pde.item():.4e}, bd = {loss_bd0.item() - loss_bd.item():.4e}, init = {loss_init0.item() - loss_init.item():.4e}")
         if model_name == "wkb-gn" and it % 1 == 0:
             pinn.model.fit_M(samples=1000)
 
@@ -294,10 +370,23 @@ def main():
             loss1_boundary_records.add(loss_bd1.item())
             loss1_initial_records.add(loss_init1.item())
 
-            # print(f"[it {it}], before backward: total = {loss_total.item():.4e}, pde = {loss_pde.item():.4e}, bd = {loss_bd.item():.4e}, init = {loss_init.item():.4e}")
-            # print(f"[it {it}], before fit M: total = {loss_total0.item():.4e}, pde = {loss_pde0.item():.4e}, bd = {loss_bd0.item():.4e}, init = {loss_init0.item():.4e}")
-            # print(f"[it {it}], after fit M: total = {loss_total1.item():.4e}, pde = {loss_pde1.item():.4e}, bd = {loss_bd1.item():.4e}, init = {loss_init1.item():.4e}")
-
+            print(f"[it {it}], before backward: total = {loss_total.item():.4e}, pde = {loss_pde.item():.4e}, bd = {loss_bd.item():.4e}, init = {loss_init.item():.4e}")
+            print(f"[it {it}], 梯度: total = {loss_total0.item() - loss_total.item():.4e}, pde = {loss_pde0.item() - loss_pde.item():.4e}, bd = {loss_bd0.item() - loss_bd.item():.4e}, init = {loss_init0.item() - loss_init.item():.4e}")
+            print(f"[it {it}], before fit M: total = {loss_total0.item():.4e}, pde = {loss_pde0.item():.4e}, bd = {loss_bd0.item():.4e}, init = {loss_init0.item():.4e}")
+            print(f"[it {it}], after fit M: total = {loss_total1.item():.4e}, pde = {loss_pde1.item():.4e}, bd = {loss_bd1.item():.4e}, init = {loss_init1.item():.4e}")
+            print(f"[it {it}], 投影: total = {loss_total1.item() - loss_total0.item():.4e}, pde = {loss_pde1.item() - loss_pde0.item():.4e}, bd = {loss_bd1.item() - loss_bd0.item():.4e}, init = {loss_init1.item() - loss_init0.item():.4e}")
+            if (loss_total0.item() - loss_total.item()) <0:
+                if loss_total1.item() - loss_total0.item()<0:
+                    count1+=1
+                else :
+                    count2+=1
+            else:
+                if  loss_total1.item() - loss_total0.item()<0:
+                    count3+=1
+                else:
+                    count4+=1
+                       
+            print(f"统计梯度和投影相关性：--{count1},-+{count2},+-{count3},++{count4}it{it}")
         grad.add(torch.square(pinn.grad_out).mean().item())
 
         loss_total_records.add(loss_total.item())
@@ -340,8 +429,15 @@ def main():
                 visualize_multloss_curves([loss_boundary_records, loss0_boundary_records], labels=["0", "1"], x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary_mult.png"), if_log=True)
                 visualize_multloss_curves([loss_initial_records, loss0_initial_records], labels=["0", "1"], x1=nIter, save_fname=os.path.join(log_loss_dir, "initial_mult.png"), if_log=True)
 
-
+                visualize_loss_diffs(
+    loss_diff1=loss0_total_records - loss_total_records,
+    loss_diff2=loss1_total_records - loss0_total_records,
+    x1=nIter,
+    save_fname=os.path.join(log_loss_dir, "combined_loss_diffs.png"),
+    scale="symlog"
+)
                 visualize_loss_curves(loss0_total_records - loss_total_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "total_diff.png"), scale="symlog")
+                visualize_loss_curves(loss1_total_records - loss0_total_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "total_diff1.png"), scale="symlog")
                 visualize_loss_curves(loss0_pde_records - loss_pde_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "pde_diff.png"), scale="symlog")
                 visualize_loss_curves(loss0_boundary_records - loss_boundary_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "boundary_diff.png"), scale="symlog")
                 visualize_loss_curves(loss0_initial_records - loss_initial_records, x1=nIter, save_fname=os.path.join(log_loss_dir, "initial_diff.png"), scale="symlog")
