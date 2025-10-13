@@ -10,6 +10,7 @@ from typing import List
 import copy  
 from equations.LSE import LSE
 from equations.NLSE import NLSE
+from equations.AllenCahn import AllenCahn
 from models.continuous_time import Standard, WKB, WKB_N, Standard_N, WKB_gN
 from solvers.pinn.loss import ContTimePinnLoss
 from solvers.pinn.trainer import PINN
@@ -206,17 +207,17 @@ def parse_args():
 
     parser.add_argument("--eq", type=str, default="LSE")
     parser.add_argument("--eps", type=float, default=0.1)
-    parser.add_argument("--model", type=str, default="wkb-gn", choices=["standard", "wkb", "wkb-n", "standard-n", "wkb-gn"])
+    parser.add_argument("--model", type=str, default="wkb-n", choices=["standard", "wkb", "wkb-n", "standard-n", "wkb-gn"])
     parser.add_argument("--loss", type=str, default="cont-time-pinn", choices=["cont-time-pinn"])
     parser.add_argument("--T", type=float, default=0.1)
-    parser.add_argument("--dim_h", type=int, default=20)
+    parser.add_argument("--dim_h", type=int, default=56)
     parser.add_argument("--pde_bs", type=int, default=10000)
-    parser.add_argument("--bd_bs", type=int, default=100)
-    parser.add_argument("--init_bs", type=int, default=100)
+    parser.add_argument("--bd_bs", type=int, default=200)
+    parser.add_argument("--init_bs", type=int, default=512)
     parser.add_argument("--lr", type=float, default=1e-4)
-    parser.add_argument("--nIter", type=int, default=60000)
+    parser.add_argument("--nIter", type=int, default=180000)
     parser.add_argument("--cuda", action="store_true")
-    parser.add_argument("--gpu_id", type=int, default=0)
+    parser.add_argument("--gpu_id", type=int, default=2)
     
 
     args = parser.parse_args()
@@ -262,10 +263,13 @@ def main():
         eqn = LSE(epsilon=epsilon, T=T)
     elif eq_name == "NLSE":
         eqn = NLSE(dim_hidden=dim_h, T=T)
+
+    elif eq_name == "AllenCahn":
+        eqn = AllenCahn(epsilon=epsilon, T=T)
     else:
         raise NotImplementedError
 
-    log_dir = f"logs/{eqn.info}/{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}-lr={args.lr:.2e}"
+    log_dir = f"logs/{eqn.info}/1011标准{model_name}-{loss_name}/dim_h={dim_h:d}-pde_bs={pde_bs:d}-bd_bs={bd_bs:d}-init_bs={init_bs:d}-nIter={nIter:d}-lr={args.lr:.2e}"
 
     if not os.path.exists(log_dir):
         os.makedirs(log_dir, exist_ok = True)
@@ -276,7 +280,7 @@ def main():
         os.makedirs(log_loss_dir, exist_ok=True)
     
     if model_name == "standard":
-        model = Standard(dim_hidden=dim_h, x0=eqn.x0, x1=eqn.x1, T=T)
+        model = Standard(dim_hidden=dim_h,dim_out=eqn.dim_out, x0=eqn.x0, x1=eqn.x1, T=T)
     elif model_name == "wkb":
         model = WKB(dim_hidden=dim_h, epsilon=epsilon, x0=eqn.x0, x1=eqn.x1, T=T)
     elif model_name == "wkb-n":
@@ -332,33 +336,34 @@ def main():
     # 可选：备份优化器状态
 
     for it in range(nIter):
-        if it % 100 == 0:
-            model_state_backup = copy.deepcopy(pinn.model.net.state_dict())
-            optimizer_state_backup = copy.deepcopy(pinn.opt.state_dict())  
-            lr_candidates = [args.lr * (0.1 * i) for i in range(1, 11)] 
-            for lr in lr_candidates:
-                pinn.model.net.load_state_dict(model_state_backup)
-                pinn.opt.load_state_dict(optimizer_state_backup) 
-                pinn.lr=lr
-                loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+        # if it % 100 == 0:
+        #     print(1)
+        #     # model_state_backup = copy.deepcopy(pinn.model.net.state_dict())
+        #     # optimizer_state_backup = copy.deepcopy(pinn.opt.state_dict())  
+        #     # lr_candidates = [args.lr * (0.1 * i) for i in range(1, 11)] 
+        #     # for lr in lr_candidates:
+        #     #     pinn.model.net.load_state_dict(model_state_backup)
+        #     #     pinn.opt.load_state_dict(optimizer_state_backup) 
+        #     #     pinn.lr=lr
+        #     #     loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
-                loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
-                pinn.model.fit_M(samples=1000)
+        #     #     loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+        #     #     # pinn.model.fit_M(samples=1000)
                 
-                loss_total1, loss_pde1, loss_bd1, loss_init1 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
-                print(f"[it {it}], before backward: total = {loss_total.item():.4e}, pde = {loss_pde.item():.4e}, bd = {loss_bd.item():.4e}, init = {loss_init.item():.4e}")
-                print(f"[it {it}], 梯度: total = {loss_total0.item() - loss_total.item():.4e}, pde = {loss_pde0.item() - loss_pde.item():.4e}, bd = {loss_bd0.item() - loss_bd.item():.4e}, init = {loss_init0.item() - loss_init.item():.4e}")
-                print(f"[it {it}], before fit M: total = {loss_total0.item():.4e}, pde = {loss_pde0.item():.4e}, bd = {loss_bd0.item():.4e}, init = {loss_init0.item():.4e}")
-                print(f"[it {it}], after fit M: total = {loss_total1.item():.4e}, pde = {loss_pde1.item():.4e}, bd = {loss_bd1.item():.4e}, init = {loss_init1.item():.4e}")
-                print(f"[it {it}], 投影: total = {loss_total1.item() - loss_total0.item():.4e}, pde = {loss_pde1.item() - loss_pde0.item():.4e}, bd = {loss_bd1.item() - loss_bd0.item():.4e}, init = {loss_init1.item() - loss_init0.item():.4e}")
-                log_content = f"[it {it}], lr={lr},梯度: total = {loss_total0.item() - loss_total.item():.4e},投影: total = {loss_total1.item() - loss_total0.item():.4e}\n"
-                with open('log_不同学习率比较—sgd.txt', 'a') as f:  # 'a' 表示追加写入
-                    f.write(log_content)
+        #     #     loss_total1, loss_pde1, loss_bd1, loss_init1 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+        #     #     print(f"[it {it}], before backward: total = {loss_total.item():.4e}, pde = {loss_pde.item():.4e}, bd = {loss_bd.item():.4e}, init = {loss_init.item():.4e}")
+        #     #     print(f"[it {it}], 梯度: total = {loss_total0.item() - loss_total.item():.4e}, pde = {loss_pde0.item() - loss_pde.item():.4e}, bd = {loss_bd0.item() - loss_bd.item():.4e}, init = {loss_init0.item() - loss_init.item():.4e}")
+        #     #     print(f"[it {it}], before fit M: total = {loss_total0.item():.4e}, pde = {loss_pde0.item():.4e}, bd = {loss_bd0.item():.4e}, init = {loss_init0.item():.4e}")
+        #     #     print(f"[it {it}], after fit M: total = {loss_total1.item():.4e}, pde = {loss_pde1.item():.4e}, bd = {loss_bd1.item():.4e}, init = {loss_init1.item():.4e}")
+        #     #     print(f"[it {it}], 投影: total = {loss_total1.item() - loss_total0.item():.4e}, pde = {loss_pde1.item() - loss_pde0.item():.4e}, bd = {loss_bd1.item() - loss_bd0.item():.4e}, init = {loss_init1.item() - loss_init0.item():.4e}")
+        #     #     log_content = f"[it {it}], lr={lr},梯度: total = {loss_total0.item() - loss_total.item():.4e},投影: total = {loss_total1.item() - loss_total0.item():.4e}\n"
+        #     #     with open('log_不同学习率比较—sgd.txt', 'a') as f:  # 'a' 表示追加写入
+        #     #         f.write(log_content)
         
-        else :   
-            loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+        # else :   
+        loss_total, loss_pde, loss_bd, loss_init = pinn.train_step(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
 
-            loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
+        loss_total0, loss_pde0, loss_bd0, loss_init0 = pinn.collect_loss(inner_bs=pde_bs, bd_bs=bd_bs, init_bs=init_bs, time_slice=False)
         #print(f"[it {it}], 梯度: total = {loss_total.item() - loss_total0.item():.4e}, pde = {loss_pde0.item() - loss_pde.item():.4e}, bd = {loss_bd0.item() - loss_bd.item():.4e}, init = {loss_init0.item() - loss_init.item():.4e}")
         if model_name == "wkb-gn" and it % 1 == 0:
             pinn.model.fit_M(samples=1000)
@@ -403,7 +408,8 @@ def main():
             if model_name == "wkb-gn":
                 pinn.model.mode = "inference"
             t1 = time.time()
-            print(f"[it {it + 1:d}: {t1 - t0:.2f}] pde = {loss_pde_records.get_latest_value()}, boundary = {loss_boundary_records.get_latest_value()}, init = {loss_initial_records.get_latest_value()}")
+
+            print(f"[it {it + 1:d}: {t1 - t0:.2f}] hamiltonian = {loss_total_records.get_latest_value()-loss_pde_records.get_latest_value()-loss_boundary_records.get_latest_value()-loss_initial_records.get_latest_value()}, pde = {loss_pde_records.get_latest_value()}, boundary = {loss_boundary_records.get_latest_value()}, init = {loss_initial_records.get_latest_value()}")
 
             uh = eqn.get_num_init_results(model=model, Qx=100, device=device)
             visualize_init(uh, eqn.x0, eqn.x1, save_fname=os.path.join(log_dir, "num_u_init.png"))

@@ -4,7 +4,7 @@ import torch
 import numpy as np
 
 from equations.eqn_base import Equation
-from models.continuous_time import ModelBase
+from models.continuous_time import ModelBase,MassNet
 from models.utils import derivative
 
 class LSE(Equation):
@@ -17,6 +17,8 @@ class LSE(Equation):
 
         self.info = f"{name}_x0={self.x0:.2f}_x1={self.x1:.2f}_T={self.T:.2f}_eps={self.epsilon:.2e}"
 
+        
+        
     def n0(self, x):
         return torch.exp(-25 * torch.square(x - 0.5))
     
@@ -81,6 +83,35 @@ class LSE(Equation):
         b = torch.cat((b0, b1), dim=-1)
 
         return b
+
+    def num_boundary_hamiton(self, model: ModelBase, t: torch.Tensor):
+        
+        x0 = torch.empty_like(t).fill_(self.x0).requires_grad_(True)
+        x1 = torch.empty_like(t).fill_(self.x1).requires_grad_(True)
+
+        u_x0 = model.forward(x0, t)
+        u_x1 = model.forward(x1, t)
+
+        ur = u_x0[:, 0:1]
+        ui = u_x0[:, 1:2]
+
+        ux_x0_r = derivative(ur, x0)
+        ux_x0_i = derivative(ui, x0)
+        ux_x0 = torch.cat((ux_x0_r, ux_x0_i), dim=-1)
+
+        ur = u_x1[:, 0:1]
+        ui = u_x1[:, 1:2]
+
+        ux_x1_r = derivative(ur, x1)
+        ux_x1_i = derivative(ui, x1)
+        ux_x1 = torch.cat((ux_x1_r, ux_x1_i), dim=-1)
+
+        b0 = u_x0 - u_x1
+        b1 = ux_x0 - ux_x1
+        
+        b = torch.cat((b0, b1), dim=-1)
+
+        return b    
     
     def exact_pde(self, x: torch.Tensor, t: torch.Tensor):
 
@@ -113,6 +144,31 @@ class LSE(Equation):
 
         return f
     
+    def num_pde_hamiton(self, model: ModelBase, x: torch.Tensor, t: torch.Tensor,u: torch.Tensor):
+
+        
+
+        ur = u[:, 0:1]
+        ui = u[:, 1:2]
+
+        p_ur_x = derivative(ur, x)
+        p_ur_t = derivative(ur, t)
+
+        p_ui_x = derivative(ui, x)
+        p_ui_t = derivative(ui, t)
+
+        p_ur_xx = derivative(p_ur_x, x)
+        p_ui_xx = derivative(p_ui_x, x)
+
+        vx = self.v(x)
+
+        fr = -self.epsilon * p_ui_t + self.epsilon * self.epsilon / 2 * p_ur_xx - vx * ur
+        fi = self.epsilon * p_ur_t + self.epsilon * self.epsilon / 2 * p_ui_xx - vx * ui
+
+        f = torch.cat((fr, fi), dim=-1)
+
+        return f
+
     def calc_hamiltonian_density(self, u: torch.Tensor, htype="mass") -> torch.Tensor:
 
         density = torch.square(u).sum(-1, keepdim=True)

@@ -109,7 +109,7 @@ class WKB_N(ModelBase):
             normalize = self.normalize
 
         if normalize:
-            hamiltonian = self.calc_hamiltonian_by_t(t, sample_size=10)
+            hamiltonian = self.calc_hamiltonian_by_t(t, sample_size=100)
             # A = A / torch.sqrt(mass) * torch.sqrt(self.mass)
             alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
 
@@ -143,9 +143,9 @@ class MassNet(nn.Module):
         self.b = nn.Parameter(torch.rand(size=(1, M)) * 2 * Rm - Rm)
         self.w = nn.Parameter(torch.rand(size=(M, 1)) * 2 * Rm - Rm)
 
-        self.a.requires_grad_(False)
-        self.b.requires_grad_(False)
-        self.w.requires_grad_(False)
+        # self.a.requires_grad_(False)
+        # self.b.requires_grad_(False)
+        # self.w.requires_grad_(False)
 
     def forward(self, x):
         # normalize
@@ -233,12 +233,10 @@ class WKB_gN(ModelBase):
             normalize = self.normalize
 
         if normalize:
-
-            self.M.eval()
-            with torch.no_grad():
-                hamiltonian = self.M(t)
-                
-            alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
+            alpha = 1.0
+            # 允许对 M 反向传播：不强制 eval，不使用 no_grad
+            # hamiltonian = self.M(t)
+            # alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
         else:
             alpha = 1.0
 
@@ -297,8 +295,9 @@ class Standard_N(ModelBase):
             normalize = self.normalize
 
         if normalize:
-            hamiltonian = self.calc_hamiltonian_by_t(t, sample_size=100)
-            alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
+            # hamiltonian = self.calc_hamiltonian_by_t(t, sample_size=100)
+            # alpha = torch.sqrt(self.hamiltonian) / torch.sqrt(hamiltonian)
+            alpha = 1.0
         else:
             alpha = 1.0
 
